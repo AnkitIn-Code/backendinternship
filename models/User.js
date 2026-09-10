@@ -16,6 +16,9 @@ const userSchema = new mongoose.Schema({
     dateOfBirth: String,
     linkedinUrl: String,
     githubUrl:   String,
+    portfolioUrl: String,
+    headline:    String,
+    bio:         String,
   },
   experience: [{
     title:       String,

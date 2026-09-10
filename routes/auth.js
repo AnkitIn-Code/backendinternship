@@ -6,7 +6,7 @@ const User = require('../models/User');
 const { protect } = require('../middleware/auth');
 
 const generateToken = (id) => {
-  return jwt.sign({ id }, process.env.JWT_SECRET, {
+  return jwt.sign({ id }, process.env.JWT_SECRET || 'interguide_super_secret_jwt_key_2024', {
     expiresIn: '30d',
   });
 };
@@ -103,13 +103,24 @@ router.put('/profile', protect, async (req, res) => {
 
     // Profile sub-document
     if (!user.profile) user.profile = {};
-    const profileFields = ['location', 'sector', 'education', 'skills',
-                           'phone', 'dateOfBirth', 'linkedinUrl', 'githubUrl'];
+    const profileFields = [
+      'location', 'sector', 'education', 'skills',
+      'phone', 'dateOfBirth', 'linkedinUrl', 'githubUrl',
+      'portfolioUrl', 'headline', 'bio'
+    ];
     profileFields.forEach(field => {
       if (req.body[field] !== undefined) user.profile[field] = req.body[field];
     });
     // Mark profile as modified so Mongoose saves nested changes
     user.markModified('profile');
+
+    // Technical and soft skills can also be updated directly
+    if (Array.isArray(req.body.technicalSkills)) {
+      user.technicalSkills = req.body.technicalSkills;
+    }
+    if (Array.isArray(req.body.softSkills)) {
+      user.softSkills = req.body.softSkills;
+    }
 
     if (req.body.password) {
       const salt = await bcrypt.genSalt(10);
@@ -136,4 +147,46 @@ router.put('/profile', protect, async (req, res) => {
   }
 });
 
+// @route   DELETE /api/auth/profile
+// @desc    Delete user account and cascade delete related data
+router.delete('/profile', protect, async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const user = await User.findById(userId);
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    // Cascade delete related records
+    try {
+      const Application = require('../models/Application');
+      await Application.deleteMany({ user: userId });
+    } catch (e) {
+      console.warn('Could not cascade delete applications:', e.message);
+    }
+
+    try {
+      const SavedJob = require('../models/SavedJob');
+      await SavedJob.deleteMany({ userId });
+    } catch (e) {
+      console.warn('Could not cascade delete saved jobs:', e.message);
+    }
+
+    try {
+      const InterviewReport = require('../models/InterviewReport');
+      await InterviewReport.deleteMany({ userId });
+    } catch (e) {
+      console.warn('Could not cascade delete interview reports:', e.message);
+    }
+
+    await User.findByIdAndDelete(userId);
+
+    res.json({ success: true, message: 'User account and profile deleted successfully' });
+  } catch (err) {
+    console.error('Delete account error:', err);
+    res.status(500).json({ message: 'Server error while deleting account', error: err.message });
+  }
+});
+
 module.exports = router;
+

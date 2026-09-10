@@ -1,9 +1,15 @@
 require('dotenv').config();
+const dns = require('dns');
+try {
+  dns.setServers(['8.8.8.8', '1.1.1.1']);
+} catch (e) {
+  // fallback if environment does not allow setting custom DNS
+}
 const express = require('express');
 const mongoose = require('mongoose');
 const cors = require('cors');
 
-// Import routes (we will create these next)
+// Import routes
 const authRoutes = require('./routes/auth');
 const userRoutes = require('./routes/user');
 const skillsRoutes = require('./routes/skills');
@@ -14,8 +20,8 @@ const chatRoutes = require('./routes/chat');
 const internshipsRoutes = require('./routes/internships');
 const interviewRoutes = require('./interview/interview.routes');
 const jobSearchRoutes = require('./routes/jobs');
-const scraperRoutes = require('./routes/scraper');
 const paymentRoutes = require('./routes/payment');
+const talentdRoutes = require('./routes/talentd');
 
 const scheduler = require('./scheduler');
 
@@ -30,14 +36,23 @@ app.use((req, res, next) => {
 
 // Middleware
 app.use(cors({
-  origin: [
-    'https://internship.w-3b.tech',
-    'https://frontend-internship-five.vercel.app'
-  ],
-  credentials: true
+  origin: true,
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With']
 }));
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
+
+// Health check endpoint
+app.get('/api/health', (req, res) => {
+  res.json({
+    status: 'ok',
+    uptime: process.uptime(),
+    mongodb: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected',
+    timestamp: new Date().toISOString()
+  });
+});
 
 // Routes
 app.use('/api/auth', authRoutes);
@@ -52,33 +67,51 @@ app.use('/api/internships', internshipsRoutes);
 // New feature routes
 app.use('/api/interview', interviewRoutes);
 app.use('/api/jobs', jobSearchRoutes);
-app.use('/api/scraper', scraperRoutes);
 app.use('/api/payment', paymentRoutes);
+app.use('/api/talentd', talentdRoutes);
 
 // Global error handler
 app.use((err, req, res, next) => {
-  const status = err.statusCode || 500;
+  console.error('[Server Error]', err.stack || err.message);
+  const status = err.statusCode || err.status || 500;
   res.status(status).json({
-    status: err.status || 'error',
-    message: err.message || 'An error occurred'
+    status: 'error',
+    message: err.message || 'An unexpected server error occurred'
   });
 });
 
+// Start HTTP Server first
+const PORT = process.env.PORT || 5000;
+const server = app.listen(PORT, () => {
+  console.log(`\n🚀 InterGuide Backend running on http://localhost:${PORT}`);
+  console.log(`🔗 Health Check: http://localhost:${PORT}/api/health`);
+  console.log(`💼 Talentd Jobs API: http://localhost:${PORT}/api/talentd/jobs`);
+});
+
+server.setTimeout(120000);
+server.keepAliveTimeout = 65000;
+
 // Database Connection
-mongoose.connect(process.env.MONGODB_URI)
-  .then(() => {
-    console.log('Connected to MongoDB');
-    // Start background jobs once connected
-    scheduler.init();
-    
-    const PORT = process.env.PORT || 5000;
-    const server = app.listen(PORT, () => {
-      console.log(`Server running on port ${PORT}`);
-    });
-    // Set socket timeout for long-running requests
-    server.setTimeout(120000);
-    server.keepAliveTimeout = 65000;
+const mongoUri = process.env.MONGODB_URI;
+
+if (!mongoUri) {
+  console.warn('\n⚠️  [MongoDB] MONGODB_URI is not configured in backend/.env');
+  console.warn('👉  Please add MONGODB_URI to backend/.env (MongoDB Atlas or mongodb://localhost:27017/interguide)\n');
+} else {
+  console.log('⏳ Connecting to MongoDB...');
+  mongoose.connect(mongoUri, {
+    serverSelectionTimeoutMS: 5000,
   })
-  .catch((err) => {
-    console.error('MongoDB connection error:', err);
-  });
+    .then(() => {
+      console.log('✅ Connected to MongoDB successfully');
+      try {
+        scheduler.init();
+      } catch (schedErr) {
+        console.error('Scheduler init error:', schedErr.message);
+      }
+    })
+    .catch((err) => {
+      console.error('⚠️  MongoDB connection failed:', err.message);
+      console.warn('👉  Server is running, but database features may be unavailable until MongoDB is accessible.\n');
+    });
+}

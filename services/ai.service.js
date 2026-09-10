@@ -4,7 +4,7 @@ try { EdgeTTS = require('edge-tts-universal').EdgeTTS; } catch(e) { EdgeTTS = nu
 
 // ─── Fireworks AI Configuration ──────────────────────────────────────────────
 const FIREWORKS_API_URL = 'https://api.fireworks.ai/inference/v1/chat/completions';
-const FIREWORKS_MODEL = 'accounts/fireworks/models/deepseek-v4-pro';
+const FIREWORKS_MODEL = 'accounts/fireworks/models/kimi-k2p6';
 
 const callFireworks = async (systemPrompt, userPrompt, maxTokens = 131072) => {
     const apiKey = process.env.FIREWORKS_API_KEY;
@@ -48,9 +48,20 @@ const callFireworks = async (systemPrompt, userPrompt, maxTokens = 131072) => {
         if (error.code === 'ECONNABORTED') {
             throw new Error(`Fireworks API timeout: ${error.message}`);
         }
+        // Log detailed Fireworks error so failures are diagnosable without a full QA pass
+        if (error.response) {
+            const status = error.response.status;
+            const body   = JSON.stringify(error.response.data).substring(0, 500);
+            console.error(`[Fireworks] HTTP ${status} from model=${FIREWORKS_MODEL}: ${body}`);
+            // Surface a specific message: invalid model → 404, bad key → 401/403
+            if (status === 404) throw new Error(`Fireworks model '${FIREWORKS_MODEL}' not found (404). Check the model slug in ai.service.js.`);
+            if (status === 401 || status === 403) throw new Error(`Fireworks authentication failed (${status}). Check FIREWORKS_API_KEY.`);
+            throw new Error(`Fireworks API error (HTTP ${status}): ${error.response.data?.message || body}`);
+        }
         throw error;
     }
 };
+
 
 // ─── Filler Detection ─────────────────────────────────────
 const FILLERS = ['um', 'uh', 'like', 'you know', 'basically', 'actually', 'sort of', 'kind of', 'right', 'okay'];
